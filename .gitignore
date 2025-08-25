@@ -1,0 +1,52 @@
+# Binarios compilados
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Archivos de test
+*.test
+
+# Archivos de salida de go build
+*.out
+
+# Módulos de dependencias de Go
+/vendor/
+
+# Variables de entorno
+.env
+.env.local
+.env.*.local
+
+# Logs
+*.log
+
+# Archivos temporales del sistema
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+
+# IDEs y editores
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Archivos específicos de Go
+go.work
+go.work.sum
+
+# Archivos de build
+/bin/
+/pkg/
+/dist/
+
+# Coverage reports
+*.coverprofile
+coverage.out
