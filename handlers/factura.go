@@ -20,6 +20,7 @@ import (
 
 var client *mongo.Client
 var mpAccessToken string
+var rabbitMQ *utils.RabbitMQ 
 
 func init() {
 	// Conexión a MongoDB
@@ -38,26 +39,30 @@ func init() {
 	}
 }
 
+func InitRabbitMQ(rabbit *utils.RabbitMQ) {
+	rabbitMQ = rabbit
+}
+
 func CreateInvoice(c *gin.Context) {
 	orderID := c.Param("orderId")
 
 	ngrokURL := "https://946a7708bb55.ngrok-free.app"
 
-	// --- Obtener token de autorización del frontend ---
+	//Obtener token de autorización del frontend
 	authHeader := c.GetHeader("Authorization") // ej: "Bearer ..."
 	if authHeader == "" {
 		c.JSON(http.StatusUnauthorized, gin.H{"error": "Falta token de autorización"})
 		return
 	}
 
-	// --- Obtener total de la orden desde microservicio de ecommerce ---
+	//Obtener total de la orden desde microservicio de ecommerce
 	orderURL := fmt.Sprintf("http://localhost:3004/orders/%s", orderID)
 	reqOrder, err := http.NewRequest("GET", orderURL, nil)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Error creando request a ecommerce"})
 		return
 	}
-	reqOrder.Header.Set("Authorization", authHeader) // <- pasa el token
+	reqOrder.Header.Set("Authorization", authHeader)
 	fmt.Println("Token recibido:", authHeader) // probando que devuelve
 
 	clientHTTP := &http.Client{}
@@ -101,7 +106,7 @@ func CreateInvoice(c *gin.Context) {
 	}
 
 
-	// --- Crear preference en Mercado Pago ---
+	//Crear preference en Mercado Pago
 	mpPreferenceURL := "https://api.mercadopago.com/checkout/preferences"
 	payload := map[string]interface{}{
 		"items": []map[string]interface{}{
@@ -154,14 +159,16 @@ func CreateInvoice(c *gin.Context) {
 	}
 
 	if qrCodeBase64 == "" {
-    c.JSON(http.StatusInternalServerError, gin.H{"error": "QR generado está vacío"})
-    return
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "QR generado está vacío"})
+		return
 	}
 
 	invoice := models.Invoice{
 		OrderID:     orderID,
 		QRCode:      qrCodeBase64,
 		PaymentLink: paymentLink,
+		Status:      "pending",  
+		CreatedAt:   time.Now(),  
 	}
 
 	collection := client.Database("pagoqr_db").Collection("facturas")
@@ -178,7 +185,58 @@ func CreateInvoice(c *gin.Context) {
 		return
 	}
 
-fmt.Printf("✅ GUARDADO EXITOSO! ID: %v\n", result.InsertedID)
+	fmt.Printf("✅ GUARDADO EXITOSO! ID: %v\n", result.InsertedID)
+
+	//PUBLICAR EVENTO EN RABBITMQ
+	if rabbitMQ != nil {
+		event := models.QRGeneratedEvent{
+			OrderID:     orderID,
+			PaymentLink: paymentLink,
+			Total:       total,
+			CreatedAt:   time.Now(),
+		}
+
+		eventJSON, _ := json.Marshal(event)
+		if err := rabbitMQ.Publish("qr_generados", eventJSON); err != nil {
+			log.Printf("⚠️ Error publicando a RabbitMQ: %v", err)
+		} else {
+			log.Printf("✅ Evento QR publicado para orden: %s", orderID)
+		}
+	}
 
 	c.JSON(http.StatusOK, invoice)
+}
+
+func WebhookMercadoPago(c *gin.Context) {
+	var notification map[string]interface{}
+
+	if err := c.ShouldBindJSON(&notification); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid payload"})
+		return
+	}
+
+	log.Printf("🔔 Webhook recibido de MercadoPago: %+v", notification)
+
+	// Aquí procesarías el webhook real de MercadoPago
+	// Por ahora simulamos que el pago fue aprobado
+
+	//Simular evento de pago confirmado
+	event := models.PaymentConfirmedEvent{
+		OrderID: "ejemplo-order-id", // Obtener del webhook real
+		Status:  "approved",
+		Amount:  300.0,
+		PaidAt:  time.Now(),
+	}
+
+	//PUBLICAR A RABBITMQ
+	if rabbitMQ != nil {
+		eventJSON, _ := json.Marshal(event)
+		if err := rabbitMQ.Publish("pagos_confirmados", eventJSON); err != nil {
+			log.Printf("⚠️ Error publicando confirmación: %v", err)
+		} else {
+			log.Printf("✅ Pago confirmado publicado para orden: %s", event.OrderID)
+		}
+	}
+
+	c.JSON(http.StatusOK, gin.H{"status": "ok"})
 }
